@@ -70,4 +70,3 @@ cargo build --release
 - `rust/src/main.rs` - окно, выбор устройств, звуковые потоки, настройки
 - `rust/src/ui.rs` - оформление: лампочки, кнопки, индикаторы, ручки
 - `rust/src/effects.rs` - эффекты и пресеты
-- `1.py` - первая версия на Python (numpy, scipy, sounddevice, tkinter)
