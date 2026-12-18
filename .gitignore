@@ -1,0 +1,4 @@
+rust/target/
+*.exe
+настройки.txt
+__pycache__/
