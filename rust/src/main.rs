@@ -1,4 +1,4 @@
-// Плохой микрофон: берёт звук с настоящего микрофона, портит его эффектами
+// shitty-mic (плохой микрофон): берёт звук с настоящего микрофона, портит его эффектами
 // и отправляет в виртуальный кабель VB-Cable. В игре выбирается микрофон
 // "CABLE Output", а в Discord остаётся обычный микрофон без эффектов.
 
@@ -16,7 +16,24 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
+const NAME: &str = "shitty-mic";
 const FILE: &str = "настройки.txt";
+
+// Язык интерфейса: номер надписи в паре [английский, русский]
+const EN: usize = 0;
+const RU: usize = 1;
+
+// Функция Windows: язык системы
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
+}
+
+/// Язык при первом запуске: русский в русской Windows, иначе английский
+fn system_lang() -> usize {
+    // младшие 10 бит - код языка, 0x19 - русский
+    if unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x19 { RU } else { EN }
+}
 
 // Очередь отсчётов между микрофоном и выходом
 type Queue = Arc<Mutex<VecDeque<f32>>>;
@@ -31,6 +48,7 @@ struct Shared {
 }
 
 struct App {
+    lang: usize, // EN или RU
     shared: Arc<Shared>,
     values: [f32; N],
     block_on: [bool; B], // какие блоки цепочки включены
@@ -58,11 +76,11 @@ fn device_names(input: bool) -> Vec<String> {
 }
 
 /// Поиск устройства по имени
-fn find_device(host: &cpal::Host, name: &str, input: bool) -> Result<cpal::Device, String> {
+fn find_device(host: &cpal::Host, name: &str, input: bool, lang: usize) -> Result<cpal::Device, String> {
     let list = if input { host.input_devices() } else { host.output_devices() };
     list.map_err(|e| e.to_string())?
         .find(|d| d.name().map(|n| n == name).unwrap_or(false))
-        .ok_or(format!("не найдено устройство «{name}»"))
+        .ok_or(format!("{} «{name}»", ["device not found:", "не найдено устройство"][lang]))
 }
 
 /// Добавляет отсчёты в очередь, лишнее (старше 80 мс) выбрасывает
@@ -106,7 +124,7 @@ where
             let (mut peak_in, mut peak_out) = (0.0f32, 0.0f32);
             for frame in data.chunks(ch) {
                 let x = f32::from_sample(frame[0]); // берём первый канал
-                let y = if on { fx.process(&p, x) } else { x };
+                let y = if on { fx.process(&p, x) } else { x } * TRIM;
                 peak_in = peak_in.max(x.abs());
                 peak_out = peak_out.max(y.abs());
                 out.push(y);
@@ -157,13 +175,17 @@ where
     .map_err(|e| e.to_string())
 }
 
-fn make_output(dev: &cpal::Device, in_sr: f32, q: Queue) -> Result<cpal::Stream, String> {
+fn bad_format(f: SampleFormat, lang: usize) -> String {
+    format!("{} {f:?}", ["unsupported audio format:", "не поддерживается формат звука"][lang])
+}
+
+fn make_output(dev: &cpal::Device, in_sr: f32, q: Queue, lang: usize) -> Result<cpal::Stream, String> {
     let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
     match cfg.sample_format() {
         SampleFormat::F32 => build_output::<f32>(dev, &cfg.config(), in_sr, q),
         SampleFormat::I16 => build_output::<i16>(dev, &cfg.config(), in_sr, q),
         SampleFormat::U16 => build_output::<u16>(dev, &cfg.config(), in_sr, q),
-        f => Err(format!("формат звука {f:?} не поддерживается")),
+        f => Err(bad_format(f, lang)),
     }
 }
 
@@ -176,6 +198,7 @@ impl App {
         let def_out = host.default_output_device().and_then(|d| d.name().ok()).unwrap_or_default();
         let cable = outs.iter().find(|n| n.contains("CABLE Input")).cloned().unwrap_or_default();
         let mut app = App {
+            lang: system_lang(),
             shared: Arc::new(Shared {
                 params: Mutex::new(defaults()),
                 enabled: AtomicBool::new(true),
@@ -202,13 +225,15 @@ impl App {
     }
 
     fn start(&mut self) -> Result<(), String> {
+        let l = self.lang;
         if self.cable.is_empty() {
-            return Err("не найден выход CABLE Input. Установи VB-Audio Virtual Cable".to_string());
+            return Err(["CABLE Input not found. Install VB-Audio Virtual Cable",
+                        "не найден выход CABLE Input. Установи VB-Audio Virtual Cable"][l].to_string());
         }
         let host = cpal::default_host();
-        let mic = find_device(&host, &self.mic, true)?;
-        let cable = find_device(&host, &self.cable, false)?;
-        let mon = find_device(&host, &self.mon_dev, false)?;
+        let mic = find_device(&host, &self.mic, true, l)?;
+        let cable = find_device(&host, &self.cable, false, l)?;
+        let mon = find_device(&host, &self.mon_dev, false, l)?;
 
         let cfg = mic.default_input_config().map_err(|e| e.to_string())?;
         let sr = cfg.sample_rate().0 as f32;
@@ -219,9 +244,9 @@ impl App {
             SampleFormat::F32 => build_input::<f32>(&mic, &cfg.config(), sh, q_cable.clone(), q_mon.clone()),
             SampleFormat::I16 => build_input::<i16>(&mic, &cfg.config(), sh, q_cable.clone(), q_mon.clone()),
             SampleFormat::U16 => build_input::<u16>(&mic, &cfg.config(), sh, q_cable.clone(), q_mon.clone()),
-            f => Err(format!("формат звука {f:?} не поддерживается")),
+            f => Err(bad_format(f, l)),
         }?;
-        let streams = vec![input, make_output(&cable, sr, q_cable)?, make_output(&mon, sr, q_mon)?];
+        let streams = vec![input, make_output(&cable, sr, q_cable, l)?, make_output(&mon, sr, q_mon, l)?];
         for s in &streams {
             s.play().map_err(|e| e.to_string())?;
         }
@@ -239,7 +264,7 @@ impl App {
             Ok(()) => self.status.clear(),
             Err(e) => {
                 self.streams.clear();
-                self.status = format!("Ошибка: {e}");
+                self.status = format!("{}: {e}", ["Error", "Ошибка"][self.lang]);
             }
         }
     }
@@ -277,6 +302,8 @@ impl App {
                 }
             } else if let Some(b) = BLOCKS.iter().position(|bl| format!("on_{}", bl.0) == k) {
                 blocks.push((b, v == "1"));
+            } else if k == "lang" {
+                self.lang = if v == "ru" { RU } else { EN };
             } else if k == "mic" && self.ins.iter().any(|n| n == v) {
                 self.mic = v.to_string();
             } else if k == "monitor" && self.outs.iter().any(|n| n == v) {
@@ -299,6 +326,7 @@ impl App {
         for b in 0..B {
             text += &format!("on_{}={}\n", BLOCKS[b].0, self.block_on[b] as u8);
         }
+        text += &format!("lang={}\n", ["en", "ru"][self.lang]);
         text += &format!("mic={}\nmonitor={}\n", self.mic, self.mon_dev);
         let _ = std::fs::write(FILE, text);
     }
@@ -306,57 +334,62 @@ impl App {
     /// Всё содержимое окна сверху вниз
     fn draw(&mut self, ui: &mut egui::Ui) {
         let running = !self.streams.is_empty();
+        let l = self.lang;
 
-        // Шапка: лампочка работы, название, текущий микрофон
+        // Шапка: лампочка работы, название, текущий микрофон, выбор языка
         ui.horizontal(|ui| {
             if ui::lamp(ui, running).clicked() {
                 self.toggle_run();
             }
-            ui.label(RichText::new("ПЛОХОЙ МИКРОФОН").color(ui::BRIGHT).size(16.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(self.mic.to_uppercase()).color(ui::DIM)).truncate());
+            ui.label(RichText::new(NAME.to_uppercase()).color(ui::BRIGHT).size(16.0));
+            // Справа оставляем 130 точек под список языков. Он рисуется после имени
+            // микрофона, иначе надпись накрывает его и нажатия не проходят
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            let size = egui::vec2(ui.available_width() - 130.0, 26.0);
+            ui.allocate_ui_with_layout(size, right, |ui| {
+                ui.add(egui::Label::new(RichText::new(self.mic.to_uppercase()).color(ui::DIM)).truncate().selectable(false));
             });
+            ui.with_layout(right, |ui| ui::lang_combo(ui, &mut self.lang));
         });
         ui::divider(ui);
 
         // Устройства
-        ui::caption(ui, "ВХОД / ВИРТУАЛЬНЫЙ ВЫХОД");
+        ui::caption(ui, ["INPUT / VIRTUAL OUTPUT", "ВХОД / ВИРТУАЛЬНЫЙ ВЫХОД"][l]);
         egui::Grid::new("devices").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-            ui::caption(ui, "ВХОД");
+            ui::caption(ui, ["INPUT", "ВХОД"][l]);
             ui::combo(ui, "mic", &mut self.mic, &self.ins);
             ui.end_row();
-            ui::caption(ui, "ВЫХОД");
+            ui::caption(ui, ["OUTPUT", "ВЫХОД"][l]);
             ui::combo(ui, "cable", &mut self.cable, &self.outs);
             ui.end_row();
-            ui::caption(ui, "МОНИТОР");
+            ui::caption(ui, ["MONITOR", "МОНИТОР"][l]);
             ui::combo(ui, "mon", &mut self.mon_dev, &self.outs);
             ui.end_row();
         });
-        ui::caption(ui, "В ИГРЕ ВЫБЕРИ МИКРОФОН «CABLE OUTPUT», В DISCORD - НАСТОЯЩИЙ");
         ui::divider(ui);
 
         // Индикаторы уровня
-        ui::meter(ui, "ВХОД", to_db(&self.shared.level_in));
-        ui::meter(ui, "ВЫХОД", to_db(&self.shared.level_out));
+        ui::meter(ui, ["INPUT", "ВХОД"][l], to_db(&self.shared.level_in), l);
+        ui::meter(ui, ["OUTPUT", "ВЫХОД"][l], to_db(&self.shared.level_out), l);
         ui::scale(ui);
         ui::divider(ui);
 
         // Управление и общая громкость
         ui.horizontal(|ui| {
-            if ui::button(ui, if running { "СТОП" } else { "ЗАПУСК" }, running).clicked() {
+            if ui::button(ui, if running { ["STOP", "СТОП"][l] } else { ["START", "ЗАПУСК"][l] }, running).clicked() {
                 self.toggle_run();
             }
-            if ui::button(ui, "БЕЗ ЭФФЕКТОВ", !self.enabled).clicked() {
+            if ui::button(ui, ["BYPASS", "БЕЗ ЭФФЕКТОВ"][l], !self.enabled).clicked() {
                 self.enabled = !self.enabled;
             }
-            if ui::button(ui, "МОНИТОР", self.monitor).clicked() {
+            if ui::button(ui, ["MONITOR", "МОНИТОР"][l], self.monitor).clicked() {
                 self.monitor = !self.monitor;
             }
         });
         ui.horizontal(|ui| {
-            ui::caption(ui, "ГРОМКОСТЬ");
+            ui::caption(ui, ["VOLUME", "ГРОМКОСТЬ"][l]);
             let out = self.values[OUT];
-            let text = if out < 1.0 { "  ВЫКЛ".to_string() } else { format!("{:+5.1} ДБ", 20.0 * (out / 100.0).log10()) };
+            let text = if out < 1.0 { ["   OFF", "  ВЫКЛ"][l].to_string() } else { format!("{:+5.1} {}", 20.0 * (out / 100.0).log10(), PARAMS[GAIN].unit[l]) };
             ui.label(RichText::new(text).color(ui::BRIGHT));
             ui.spacing_mut().slider_width = ui.available_width() - 8.0;
             ui.add(egui::Slider::new(&mut self.values[OUT], 0.0..=200.0).show_value(false).trailing_fill(true));
@@ -364,10 +397,10 @@ impl App {
         ui::divider(ui);
 
         // Пресеты
-        ui::section(ui, "ПРЕСЕТЫ", "ЗАДАЮТ ВСЕ ПАРАМЕТРЫ СРАЗУ");
+        ui::section(ui, ["PRESETS", "ПРЕСЕТЫ"][l], ["SET ALL PARAMETERS AT ONCE", "ЗАДАЮТ ВСЕ ПАРАМЕТРЫ СРАЗУ"][l]);
         ui.horizontal_wrapped(|ui| {
             for (i, (name, _)) in PRESETS.iter().enumerate() {
-                if ui::button(ui, &name.to_uppercase(), self.preset == Some(i)).clicked() {
+                if ui::button(ui, &name[l].to_uppercase(), self.preset == Some(i)).clicked() {
                     self.apply_preset(i);
                 }
             }
@@ -376,10 +409,10 @@ impl App {
 
         // Цепочка эффектов
         let count = self.block_on.iter().filter(|&&b| b).count();
-        ui::section(ui, "ЦЕПОЧКА ЭФФЕКТОВ", &format!("ВКЛЮЧЕНО: {count}"));
+        ui::section(ui, ["EFFECT CHAIN", "ЦЕПОЧКА ЭФФЕКТОВ"][l], &format!("{}: {count}", ["ENABLED", "ВКЛЮЧЕНО"][l]));
         ui.horizontal_wrapped(|ui| {
             for b in 0..B {
-                let (select, toggle) = ui::block(ui, BLOCKS[b].1, self.block_on[b], self.selected == b);
+                let (select, toggle) = ui::block(ui, BLOCKS[b].1[l], self.block_on[b], self.selected == b);
                 if select {
                     self.selected = b;
                 }
@@ -394,7 +427,7 @@ impl App {
         // Ручки выбранного блока
         let b = self.selected;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(BLOCKS[b].1).color(ui::BRIGHT).size(16.0));
+            ui.label(RichText::new(BLOCKS[b].1[l]).color(ui::BRIGHT).size(16.0));
             if ui::lamp(ui, self.block_on[b]).clicked() {
                 self.block_on[b] = !self.block_on[b];
                 self.preset = None;
@@ -414,13 +447,13 @@ impl App {
             let total = ids.len() as f32 * 108.0;
             ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
             for &i in ids {
-                if ui::knob(ui, &mut self.values[i], &PARAMS[i], self.block_on[b]) {
+                if ui::knob(ui, &mut self.values[i], &PARAMS[i], self.block_on[b], l) {
                     self.block_on[b] = true; // повернул ручку - блок включается
                     self.preset = None;
                 }
             }
         });
-        ui::caption(ui, "РУЧКИ: ТЯНИ МЫШЬЮ ВВЕРХ-ВНИЗ, ДВОЙНОЙ КЛИК - СБРОС");
+        ui::caption(ui, ["KNOBS: DRAG UP OR DOWN, DOUBLE-CLICK TO RESET", "РУЧКИ: ТЯНИ МЫШЬЮ ВВЕРХ-ВНИЗ, ДВОЙНОЙ КЛИК - СБРОС"][l]);
 
         if !self.status.is_empty() {
             ui::divider(ui);
@@ -457,12 +490,12 @@ impl Drop for App {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Плохой микрофон")
-            .with_inner_size([680.0, 830.0]),
+            .with_title(NAME)
+            .with_inner_size([620.0, 715.0]),
         centered: true, // окно по центру экрана
         ..Default::default()
     };
-    eframe::run_native("Плохой микрофон", options, Box::new(|cc| {
+    eframe::run_native(NAME, options, Box::new(|cc| {
         ui::setup(&cc.egui_ctx);
         Ok(Box::new(App::new()))
     }))

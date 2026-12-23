@@ -1,72 +1,78 @@
-# Плохой микрофон
+# shitty-mic
 
-Программа для Windows, которая делает голос похожим на звук из плохого микрофона:
-очень громко и с хрипом, писк на фоне, эхо, тихий голос при громком фоне, треск и обрывы связи.
+**English** | [Русский](README.ru.md)
 
-Эффекты слышны только там, где выбран виртуальный микрофон. Например, в игре звук идёт с эффектами,
-а в Discord, где выбран настоящий микрофон, остаётся чистый голос.
+A Windows app that makes your voice sound like it comes from a terrible microphone:
+loud and distorted, with background whine, echo, a quiet voice buried in noise, rustling over your speech,
+dropouts and dull Geiger counter clicks.
 
-![Окно программы](docs/screenshot.jpg)
+You only hear the effects where the virtual microphone is selected. For example, your game gets the ruined sound,
+while Discord, set to your real microphone, still gets your clean voice.
 
-## Как это работает
+![App window](docs/screenshot.jpg)
+
+## How it works
 
 ```
-настоящий микрофон -> badmic.exe (эффекты) -> CABLE Input -> CABLE Output -> игра
-настоящий микрофон -----------------------------------------------------------> Discord
+real microphone -> shitty-mic.exe (effects) -> CABLE Input -> CABLE Output -> game
+real microphone ------------------------------------------------------------> Discord
 ```
 
-Для виртуального микрофона нужен бесплатный драйвер [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
+The virtual microphone comes from a free driver, [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
 
-## Установка и запуск
+## Setup
 
-1. Установить VB-Audio Virtual Cable: запустить `VBCABLE_Setup_x64.exe` от имени администратора,
-   нажать **Install Driver** и перезагрузить ПК.
-2. Скачать `badmic.exe` из раздела Releases (или собрать самому, см. ниже) и запустить.
-3. В программе: **ВХОД** - настоящий микрофон, **ВЫХОД** - `CABLE Input`, нажать **ЗАПУСК**.
-4. В игре выбрать микрофон `CABLE Output`. Если в игре нельзя выбрать микрофон, сделать
-   `CABLE Output` микрофоном Windows по умолчанию.
-5. В Discord явно выбрать настоящий микрофон, а не «По умолчанию».
+1. Install VB-Audio Virtual Cable: run `VBCABLE_Setup_x64.exe` as administrator,
+   click **Install Driver** and restart the PC.
+2. Download `shitty-mic.exe` from Releases (or build it yourself, see below) and run it.
+3. In the app, set **INPUT** to your real microphone and **OUTPUT** to `CABLE Input`, then press **START**.
+4. In the game, select `CABLE Output` as the microphone. If the game has no microphone setting, make
+   `CABLE Output` the default microphone in Windows.
+5. In Discord, select your real microphone explicitly instead of "Default".
 
-В игре и Discord лучше отключить шумоподавление, иначе писк, шум и эхо будут вырезаны.
+Turn off noise suppression in the game, otherwise it will remove the whine, noise and echo.
 
-## Управление
+## Controls
 
-| Элемент | Что делает |
+| Control | What it does |
 |---|---|
-| ЗАПУСК / СТОП | включает и выключает передачу звука |
-| БЕЗ ЭФФЕКТОВ | в игру идёт чистый голос |
-| МОНИТОР | слушать результат в наушниках |
-| ГРОМКОСТЬ | общая громкость на выходе |
-| ПРЕСЕТЫ | готовые наборы: очень громко, писк, эхо, тихий голос и громкий фон, дешёвая гарнитура, плохая связь |
-| ЦЕПОЧКА ЭФФЕКТОВ | клик по блоку показывает его ручки, клик по лампочке включает или выключает блок |
-| Ручки | тянуть мышью вверх-вниз, двойной клик - сброс |
+| List in the top right corner | language: English or Russian |
+| START / STOP | turns audio processing on and off |
+| BYPASS | sends your clean voice to the game |
+| MONITOR | plays the result in your headphones |
+| VOLUME | overall output volume. The output is always another 3 dB quieter, even in bypass |
+| PRESETS | ready-made sets: very loud, background whine, echo, quiet voice with loud noise, cheap headset, bad connection, everything (a little of each effect) |
+| EFFECT CHAIN | click a block to show its knobs, click its lamp to turn it on or off |
+| Knobs | drag up or down, double-click to reset |
 
-Настройки сохраняются в `настройки.txt` рядом с программой.
+On first launch the app uses Russian on Russian Windows and English everywhere else.
+Settings are saved to `настройки.txt` ("settings") next to the app.
 
-## Эффекты
+## Effects
 
-| Блок | Ручки |
+| Block | Knobs |
 |---|---|
-| ФИЛЬТР | срез низа и верха - звук как из дешёвой гарнитуры или телефона |
-| ГОЛОС | громкость голоса, подтяжка фона (в паузах фон усиливается до уровня речи) |
-| ШУМ | шипение, гул 50 Гц |
-| ПИСК | громкость и частота писка |
-| ПЕРЕГРУЗ | усиление, перегруз (хрип) |
-| БИТЫ | разрядность - грубый цифровой звук |
-| ЭХО | уровень, задержка, число повторов |
-| СВЯЗЬ | треск, обрывы звука |
+| FILTER | low and high cut, for a cheap headset or telephone sound |
+| VOICE | voice volume, noise pump (raises the background to speech level during pauses) |
+| NOISE | hiss, 50 Hz hum |
+| WHINE | volume and frequency of the whine |
+| GEIGER | volume and average clicks per second (dull clicks at random intervals) |
+| DRIVE | gain, distortion |
+| BITS | bit depth, for a rough digital sound |
+| ECHO | level, delay, number of repeats |
+| LINK | rustle (only while you speak, gone in pauses), dropouts |
 
-## Сборка из исходников
+## Building from source
 
-Код на Rust: звук через [cpal](https://crates.io/crates/cpal), окно через [egui](https://crates.io/crates/eframe).
+Written in Rust: audio through [cpal](https://crates.io/crates/cpal), window through [egui](https://crates.io/crates/eframe).
 
 ```
 cd rust
 cargo build --release
 ```
 
-Готовый файл: `rust/target/release/badmic.exe`. Проверка уровней эффектов: `cargo test --release -- --nocapture`.
+The result is `rust/target/release/shitty-mic.exe`. To check effect levels: `cargo test --release -- --nocapture`.
 
-- `rust/src/main.rs` - окно, выбор устройств, звуковые потоки, настройки
-- `rust/src/ui.rs` - оформление: лампочки, кнопки, индикаторы, ручки
-- `rust/src/effects.rs` - эффекты и пресеты
+- `rust/src/main.rs` - window, device selection, audio streams, settings
+- `rust/src/ui.rs` - look: lamps, buttons, meters, knobs
+- `rust/src/effects.rs` - effects and presets

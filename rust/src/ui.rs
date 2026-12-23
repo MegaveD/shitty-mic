@@ -1,7 +1,7 @@
 // Оформление в "аппаратном" стиле: цвета, шрифт и свои элементы окна
 // (лампочки, кнопки-клавиши, индикаторы уровня, ручки-крутилки)
 
-use crate::effects::Param;
+use crate::effects::{Param, GAIN, PARAMS};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, RichText, Rounding, Sense, Shape, Stroke, Ui};
 
 pub const BG: Color32 = Color32::from_rgb(13, 13, 13);        // фон окна
@@ -57,6 +57,9 @@ pub fn setup(ctx: &egui::Context) {
     st.spacing.interact_size.y = 26.0;
     st.spacing.scroll = egui::style::ScrollStyle::solid(); // полоса прокрутки не перекрывает текст
     ctx.set_style(st);
+
+    // Масштаб 85 %: всё окно мельче (размер окна задан с учётом этого)
+    ctx.set_zoom_factor(0.85);
 }
 
 /// Серая подпись
@@ -136,6 +139,19 @@ pub fn combo(ui: &mut Ui, id: &str, value: &mut String, list: &[String]) {
         });
 }
 
+/// Выпадающий список языков в углу окна
+pub fn lang_combo(ui: &mut Ui, lang: &mut usize) {
+    let names = ["English", "Русский"];
+    egui::ComboBox::from_id_salt("lang")
+        .width(100.0)
+        .selected_text(RichText::new(names[*lang]).color(BRIGHT))
+        .show_ui(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                ui.selectable_value(lang, i, *name);
+            }
+        });
+}
+
 // Индикатор уровня: 20 сегментов от -40 до +3 дБ
 const SEGS: usize = 20;
 const SEG_W: f32 = 15.0;
@@ -146,7 +162,7 @@ fn db_to_x(db: f32, left: f32) -> f32 {
 }
 
 /// Строка индикатора: подпись, сегменты, число в дБ
-pub fn meter(ui: &mut Ui, label: &str, db: f32) {
+pub fn meter(ui: &mut Ui, label: &str, db: f32, lang: usize) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, 20.0), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::monospace(13.0), DIM);
@@ -166,7 +182,8 @@ pub fn meter(ui: &mut Ui, label: &str, db: f32) {
             let seg = egui::Rect::from_min_size(pos2(x, rect.top()), vec2(SEG_W - 3.0, 20.0));
             ui.painter().rect_filled(seg, Rounding::ZERO, col);
         }
-        let text = if db < -60.0 { "  -∞ ДБ".to_string() } else { format!("{:>4.0} ДБ", db) };
+        let unit = PARAMS[GAIN].unit[lang]; // DB или ДБ
+        let text = if db < -60.0 { format!("  -∞ {unit}") } else { format!("{db:>4.0} {unit}") };
         ui.label(RichText::new(text).color(TEXT));
     });
 }
@@ -207,7 +224,7 @@ pub fn block(ui: &mut Ui, title: &str, on: bool, selected: bool) -> (bool, bool)
 
 /// Ручка-крутилка. Тянуть мышью вверх-вниз, двойной клик - сброс.
 /// Возвращает true, если значение изменили
-pub fn knob(ui: &mut Ui, v: &mut f32, p: &Param, active: bool) -> bool {
+pub fn knob(ui: &mut Ui, v: &mut f32, p: &Param, active: bool, lang: usize) -> bool {
     let mut changed = false;
     ui.allocate_ui_with_layout(vec2(100.0, 118.0), egui::Layout::top_down(egui::Align::Center), |ui| {
         let (rect, resp) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::click_and_drag());
@@ -242,8 +259,8 @@ pub fn knob(ui: &mut Ui, v: &mut f32, p: &Param, active: bool) -> bool {
         painter.circle(c, r, Color32::from_gray(10), Stroke::new(1.5_f32, if resp.hovered() { DIM } else { LINE2 }));
         painter.line_segment([at(t, r * 0.25), at(t, r * 0.85)], Stroke::new(3.0_f32, BRIGHT));
 
-        ui.label(RichText::new(p.short).color(DIM));
-        ui.label(RichText::new(format!("{:.0} {}", *v, p.unit)).color(if active { BRIGHT } else { DIM }));
+        ui.label(RichText::new(p.short[lang]).color(DIM));
+        ui.label(RichText::new(format!("{:.0} {}", *v, p.unit[lang])).color(if active { BRIGHT } else { DIM }));
     });
     changed
 }
