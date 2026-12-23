@@ -9,7 +9,7 @@ dropouts and dull Geiger counter clicks.
 You only hear the effects where the virtual microphone is selected. For example, your game gets the ruined sound,
 while Discord, set to your real microphone, still gets your clean voice.
 
-![App window](docs/screenshot.jpg)
+![App window](docs/screenshot.en.jpg)
 
 ## How it works
 
